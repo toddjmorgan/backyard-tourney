@@ -3,7 +3,7 @@ import { View, Text, Pressable } from 'react-native';
 export default function EntryScreen({ navigation }) {
   return (
     <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', gap: 16 }}>
-      <Pressable onPress={() => navigation.navigate('CreateEvent')}>
+      <Pressable onPress={() => navigation.navigate('AdminLogin')}>
         <Text>Create Event</Text>
       </Pressable>
       <Pressable onPress={() => navigation.navigate('JoinEvent')}>

@@ -66,6 +66,31 @@ test('the owning admin can GET the event and see the join code; a different admi
     .expect(401);
 });
 
+test('GET /:id/players is public (no auth required) and returns id, name, team_id for each player', async () => {
+  const adminId = await makeAdmin();
+  const adminToken = signAdminToken(adminId);
+  const createRes = await request(app)
+    .post('/api/v1/events')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ name: 'Pickleball Party', sportLabel: 'Pickleball', format: 'round_robin', winConditionLabel: '' })
+    .expect(200);
+  const eventId = createRes.body.id;
+
+  await request(app)
+    .post(`/api/v1/events/${eventId}/join`)
+    .send({ joinCode: createRes.body.joinCode, name: 'Todd' })
+    .expect(200);
+
+  // No Authorization header at all — this endpoint must stay public.
+  const playersRes = await request(app)
+    .get(`/api/v1/events/${eventId}/players`)
+    .expect(200);
+
+  expect(playersRes.body).toHaveLength(1);
+  expect(playersRes.body[0]).toMatchObject({ name: 'Todd', team_id: null });
+  expect(playersRes.body[0].id).toBeTruthy();
+});
+
 test('joining with the wrong code fails', async () => {
   const adminId = await makeAdmin();
   const adminToken = signAdminToken(adminId);

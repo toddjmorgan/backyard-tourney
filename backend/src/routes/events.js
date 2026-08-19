@@ -31,6 +31,11 @@ router.get('/:id', requireAdmin, async (req, res) => {
   res.json(rows[0]);
 });
 
+router.get('/:id/players', async (req, res) => {
+  const { rows } = await query(`SELECT id, name, team_id FROM players WHERE event_id = $1`, [req.params.id]);
+  res.json(rows);
+});
+
 router.post('/:id/join', async (req, res) => {
   const { joinCode, name } = req.body;
   if (!joinCode || !name) return res.status(400).json({ error: 'joinCode and name are required' });
