@@ -19,15 +19,17 @@ async function requestLink(email) {
 }
 
 async function verify(email, token) {
+  // Atomically claim the token: the UPDATE's WHERE clause re-checks used_at/expires_at
+  // under the row lock it acquires, so concurrent callers racing the same token can
+  // never both succeed (a plain SELECT-then-UPDATE would be a TOCTOU race here).
   const { rows } = await query(
-    `SELECT id FROM magic_link_tokens
+    `UPDATE magic_link_tokens
+     SET used_at = now()
      WHERE email = $1 AND token_hash = $2 AND used_at IS NULL AND expires_at > now()
-     ORDER BY id DESC LIMIT 1`,
+     RETURNING id`,
     [email, hashToken(token)]
   );
   if (rows.length === 0) return null;
-
-  await query(`UPDATE magic_link_tokens SET used_at = now() WHERE id = $1`, [rows[0].id]);
 
   let { rows: adminRows } = await query(`SELECT id FROM admins WHERE email = $1`, [email]);
   if (adminRows.length === 0) {

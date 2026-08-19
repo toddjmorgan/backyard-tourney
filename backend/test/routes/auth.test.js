@@ -50,3 +50,45 @@ test('magicLink.verify rejects a wrong token, a used token, and an expired token
   );
   expect(await magicLink.verify(expiredEmail, expiredToken)).toBeNull();
 });
+
+test('magicLink.verify is atomic under concurrent use of the same token (no double-spend)', async () => {
+  // Pre-warm the connection pool with a few parallel queries first. A cold pool
+  // tends to serialize the very first couple of concurrent queries behind new
+  // connection setup, which hides the race; warming it up first lets the
+  // verify() calls below actually run concurrently against the database.
+  await Promise.all(Array.from({ length: 8 }, () => query('select pg_sleep(0)')));
+
+  const email = `race-${Date.now()}@example.com`;
+  const token = await magicLink.requestLink(email);
+
+  const outcomes = await Promise.allSettled([
+    magicLink.verify(email, token),
+    magicLink.verify(email, token),
+    magicLink.verify(email, token),
+    magicLink.verify(email, token),
+  ]);
+
+  const successes = outcomes.filter((o) => o.status === 'fulfilled' && o.value !== null);
+  const rejectedOrRejectedToken = outcomes.filter(
+    (o) => o.status === 'rejected' || o.value === null
+  );
+
+  // Exactly one of the concurrent callers should ever "win" the single-use token;
+  // the rest must be rejected as invalid/used (never throw, never also succeed).
+  expect(successes).toHaveLength(1);
+  expect(rejectedOrRejectedToken).toHaveLength(3);
+});
+
+test('verify returns 400 (not a crash) when email or token is missing', async () => {
+  await request(app)
+    .post('/api/v1/auth/verify')
+    .send({ token: 'some-token' })
+    .expect(400);
+
+  await request(app)
+    .post('/api/v1/auth/verify')
+    .send({ email: 'someone@example.com' })
+    .expect(400);
+
+  await request(app).post('/api/v1/auth/verify').send({}).expect(400);
+});

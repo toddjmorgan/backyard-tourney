@@ -14,6 +14,7 @@ router.post('/request-link', async (req, res) => {
 
 router.post('/verify', async (req, res) => {
   const { email, token } = req.body;
+  if (!email || !token) return res.status(400).json({ error: 'email and token are required' });
   const adminId = await magicLink.verify(email, token);
   if (!adminId) return res.status(401).json({ error: 'Invalid or expired token' });
   res.json({ authToken: signAdminToken(adminId) });
