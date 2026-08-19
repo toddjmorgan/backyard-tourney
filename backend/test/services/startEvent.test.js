@@ -88,3 +88,25 @@ test('starting an event with only one team fails without leaving partial state',
 test('starting a non-existent event throws', async () => {
   await expect(startEvent(999999999)).rejects.toThrow();
 });
+
+test('starting an already-started event fails cleanly and does not insert a duplicate match set', async () => {
+  const { eventId } = await makeEventWithTeams('round_robin', 4);
+  await startEvent(eventId);
+
+  const { rows: matchesAfterFirstStart } = await query(
+    `SELECT * FROM matches WHERE event_id = $1`,
+    [eventId]
+  );
+  expect(matchesAfterFirstStart).toHaveLength(6);
+
+  await expect(startEvent(eventId)).rejects.toThrow();
+
+  const { rows: matchesAfterSecondStart } = await query(
+    `SELECT * FROM matches WHERE event_id = $1`,
+    [eventId]
+  );
+  expect(matchesAfterSecondStart).toHaveLength(6);
+  expect(matchesAfterSecondStart.map((m) => m.id).sort()).toEqual(
+    matchesAfterFirstStart.map((m) => m.id).sort()
+  );
+});

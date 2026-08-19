@@ -3,9 +3,10 @@ const { generateRoundRobinMatches } = require('../bracket/roundRobin');
 const { generateSingleElimMatches } = require('../bracket/singleElim');
 
 async function startEvent(eventId) {
-  const { rows: eventRows } = await query(`SELECT format FROM events WHERE id = $1`, [eventId]);
+  const { rows: eventRows } = await query(`SELECT format, status FROM events WHERE id = $1`, [eventId]);
   if (eventRows.length === 0) throw new Error('Event not found');
-  const { format } = eventRows[0];
+  const { format, status } = eventRows[0];
+  if (status !== 'draft') throw new Error('Event has already been started');
 
   const { rows: teamRows } = await query(`SELECT id FROM teams WHERE event_id = $1`, [eventId]);
   const teamIds = teamRows.map((r) => r.id);

@@ -93,3 +93,31 @@ test('starting an event with only one team fails sensibly (400), not a crash', a
   const { rows: eventRows } = await query(`SELECT status FROM events WHERE id = $1`, [eventId]);
   expect(eventRows[0].status).toBe('draft');
 });
+
+test('starting an event twice returns 400 on the second call, not 200 or a 500', async () => {
+  const adminId = await makeAdmin();
+  const adminToken = signAdminToken(adminId);
+  const eventId = await makeEventWithTeams(adminToken, 'round_robin', 4);
+
+  await request(app)
+    .post(`/api/v1/events/${eventId}/start`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .expect(200);
+
+  const { rows: matchesAfterFirstStart } = await query(
+    `SELECT id FROM matches WHERE event_id = $1`,
+    [eventId]
+  );
+  expect(matchesAfterFirstStart).toHaveLength(6);
+
+  await request(app)
+    .post(`/api/v1/events/${eventId}/start`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .expect(400);
+
+  const { rows: matchesAfterSecondStart } = await query(
+    `SELECT id FROM matches WHERE event_id = $1`,
+    [eventId]
+  );
+  expect(matchesAfterSecondStart).toHaveLength(6);
+});
