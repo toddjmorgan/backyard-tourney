@@ -36,7 +36,7 @@ async function reportScore(matchId, reportingTeamId, teamAScore, teamBScore) {
     `SELECT event_id, team_a_id, team_b_id FROM matches WHERE id = $1`,
     [matchId]
   );
-  const { team_a_id: teamAId, team_b_id: teamBId } = rows[0];
+  const { event_id: eventId, team_a_id: teamAId, team_b_id: teamBId } = rows[0];
   const otherTeamId = teamAId === reportingTeamId ? teamBId : teamAId;
 
   await query(
@@ -46,7 +46,12 @@ async function reportScore(matchId, reportingTeamId, teamAScore, teamBScore) {
   );
 
   try {
-    await sendPushToPlayers(await playerIdsForTeam(otherTeamId), 'Score submitted', 'Confirm the reported score');
+    await sendPushToPlayers(
+      await playerIdsForTeam(otherTeamId),
+      'Score submitted',
+      'Confirm the reported score',
+      { eventId }
+    );
   } catch (err) {
     // The score UPDATE above already succeeded; a push failure here must not
     // make reportScore look like it failed to its caller.

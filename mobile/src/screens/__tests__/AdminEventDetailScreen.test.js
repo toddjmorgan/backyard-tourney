@@ -43,3 +43,28 @@ test('tapping a team name for a player calls assign with that player id and team
     )
   );
 });
+
+test('a network failure partway through load keeps whatever already loaded and shows an offline message', async () => {
+  apiRequest.mockImplementation((path) => {
+    if (path === '/events/42') {
+      return Promise.resolve({ id: 42, name: 'Cornhole Classic', join_code: 'CORN-1234' });
+    }
+    // Everything after the event itself fails offline — the event name
+    // already fetched should still render, alongside the retry message.
+    const err = new Error('You appear to be offline. Check your connection and try again.');
+    err.isOffline = true;
+    return Promise.reject(err);
+  });
+
+  await render(
+    <NavigationContainer>
+      <AdminEventDetailScreen
+        navigation={{ navigate: jest.fn() }}
+        route={{ params: { eventId: 42, adminToken: 'tok' } }}
+      />
+    </NavigationContainer>
+  );
+
+  await waitFor(() => expect(screen.getByText(/offline/i)).toBeTruthy());
+  expect(screen.getByText(/Cornhole Classic/)).toBeTruthy();
+});

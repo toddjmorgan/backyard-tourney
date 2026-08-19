@@ -88,6 +88,45 @@ test('picks up the match on the next poll once the admin assigns a team, with no
   jest.useRealTimers();
 });
 
+test('a failed poll due to being offline keeps showing the last-known match and shows a retry message, without crashing', async () => {
+  jest.useFakeTimers();
+  let offline = false;
+  apiRequest.mockImplementation((path) => {
+    if (offline) {
+      const err = new Error('You appear to be offline. Check your connection and try again.');
+      err.isOffline = true;
+      return Promise.reject(err);
+    }
+    if (path === '/events/5/bracket') {
+      return Promise.resolve({
+        matches: [{ id: 9, status: 'pending', team_a_id: 1, team_b_id: 2 }],
+        standings: null,
+      });
+    }
+    if (path === '/events/5/players') {
+      return Promise.resolve([{ id: 1, name: 'Todd', team_id: 1 }]);
+    }
+    return Promise.resolve({});
+  });
+
+  await renderScreen({ eventId: 5, deviceSessionToken: 'tok', playerId: 1 });
+
+  await waitFor(() => expect(screen.getByText('Report Score')).toBeTruthy());
+
+  // Next poll fails with a network error — the match data already on screen
+  // should stick around (not clear back to "no match ready") and a small
+  // retry message should appear instead.
+  offline = true;
+  await act(async () => {
+    await jest.advanceTimersByTimeAsync(4000);
+  });
+
+  expect(screen.getByText('Report Score')).toBeTruthy();
+  expect(screen.getByText(/offline/i)).toBeTruthy();
+
+  jest.useRealTimers();
+});
+
 test('reporting a score posts the resolved team-relative payload and confirming uses the resolved team id', async () => {
   apiRequest.mockImplementation((path) => {
     if (path === '/events/5/bracket') {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { View, TextInput, Pressable, Text } from 'react-native';
 import { apiRequest } from '../api/client';
+import { registerForPush } from '../push/registerForPush';
 
 export default function JoinEventScreen({ navigation }) {
   const [eventId, setEventId] = useState('');
@@ -8,7 +9,8 @@ export default function JoinEventScreen({ navigation }) {
   const [name, setName] = useState('');
 
   async function join() {
-    const res = await apiRequest(`/events/${eventId}/join`, { method: 'POST', body: { joinCode, name } });
+    const expoPushToken = await registerForPush();
+    const res = await apiRequest(`/events/${eventId}/join`, { method: 'POST', body: { joinCode, name, expoPushToken } });
     navigation.navigate('PlayerMatch', { eventId, deviceSessionToken: res.deviceSessionToken, playerId: res.playerId });
   }
 

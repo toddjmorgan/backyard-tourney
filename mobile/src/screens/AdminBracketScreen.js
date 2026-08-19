@@ -7,17 +7,27 @@ export default function AdminBracketScreen({ navigation, route }) {
   const { eventId, adminToken } = route.params;
   const [matches, setMatches] = useState([]);
   const [standings, setStandings] = useState(null);
+  const [offlineMessage, setOfflineMessage] = useState(null);
 
   const load = useCallback(async () => {
-    const res = await apiRequest(`/events/${eventId}/bracket`);
-    setMatches(res.matches);
-    setStandings(res.standings);
+    try {
+      const res = await apiRequest(`/events/${eventId}/bracket`);
+      setMatches(res.matches);
+      setStandings(res.standings);
+      setOfflineMessage(null);
+    } catch (err) {
+      // A network failure keeps whatever matches/standings are already on
+      // screen instead of clearing them; a real error still propagates.
+      if (!err.isOffline) throw err;
+      setOfflineMessage(err.message);
+    }
   }, [eventId]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
 
   return (
     <View style={{ padding: 16 }}>
+      {offlineMessage && <Text>{offlineMessage}</Text>}
       {standings && (
         <FlatList
           data={standings}

@@ -1,6 +1,7 @@
 const express = require('express');
 const magicLink = require('../auth/magicLink');
-const { signAdminToken } = require('../auth/middleware');
+const { query } = require('../db/pool');
+const { signAdminToken, requireAdmin } = require('../auth/middleware');
 
 const router = express.Router();
 
@@ -18,6 +19,13 @@ router.post('/verify', async (req, res) => {
   const adminId = await magicLink.verify(email, token);
   if (!adminId) return res.status(401).json({ error: 'Invalid or expired token' });
   res.json({ authToken: signAdminToken(adminId) });
+});
+
+router.post('/push-token', requireAdmin, async (req, res) => {
+  const { expoPushToken } = req.body;
+  if (!expoPushToken) return res.status(400).json({ error: 'expoPushToken is required' });
+  await query(`UPDATE admins SET expo_push_token = $1 WHERE id = $2`, [expoPushToken, req.adminId]);
+  res.json({ ok: true });
 });
 
 module.exports = router;

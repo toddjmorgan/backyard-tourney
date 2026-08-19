@@ -17,15 +17,25 @@ export default function PlayerMatchScreen({ route }) {
   const [teamId, setTeamId] = useState(null);
   const [teamAScore, setTeamAScore] = useState('');
   const [teamBScore, setTeamBScore] = useState('');
+  const [offlineMessage, setOfflineMessage] = useState(null);
 
   const load = useCallback(async () => {
-    const [bracketRes, players] = await Promise.all([
-      apiRequest(`/events/${eventId}/bracket`),
-      apiRequest(`/events/${eventId}/players`),
-    ]);
-    setMatches(bracketRes.matches);
-    const me = players.find((p) => p.id === playerId);
-    setTeamId(me ? me.team_id : null);
+    try {
+      const [bracketRes, players] = await Promise.all([
+        apiRequest(`/events/${eventId}/bracket`),
+        apiRequest(`/events/${eventId}/players`),
+      ]);
+      setMatches(bracketRes.matches);
+      const me = players.find((p) => p.id === playerId);
+      setTeamId(me ? me.team_id : null);
+      setOfflineMessage(null);
+    } catch (err) {
+      // A network failure (no connection) is distinct from a real error: keep
+      // showing whatever match data we already have instead of clearing it,
+      // and let a genuine server/error response still propagate as before.
+      if (!err.isOffline) throw err;
+      setOfflineMessage(err.message);
+    }
   }, [eventId, playerId]);
 
   useFocusEffect(
@@ -57,21 +67,27 @@ export default function PlayerMatchScreen({ route }) {
     load();
   }
 
-  if (teamId == null) return <Text>Waiting to be assigned to a team.</Text>;
-  if (!myMatch) return <Text>No match ready yet — check back soon.</Text>;
-
   return (
     <View style={{ padding: 16, gap: 12 }}>
-      <Text>Match vs team {myMatch.team_a_id === teamId ? myMatch.team_b_id : myMatch.team_a_id}</Text>
-      {myMatch.status === 'pending' && (
+      {offlineMessage && <Text>{offlineMessage}</Text>}
+      {teamId == null ? (
+        <Text>Waiting to be assigned to a team.</Text>
+      ) : !myMatch ? (
+        <Text>No match ready yet — check back soon.</Text>
+      ) : (
         <>
-          <TextInput placeholder="Your team score" value={teamAScore} onChangeText={setTeamAScore} keyboardType="numeric" />
-          <TextInput placeholder="Opponent score" value={teamBScore} onChangeText={setTeamBScore} keyboardType="numeric" />
-          <Pressable onPress={report}><Text>Report Score</Text></Pressable>
+          <Text>Match vs team {myMatch.team_a_id === teamId ? myMatch.team_b_id : myMatch.team_a_id}</Text>
+          {myMatch.status === 'pending' && (
+            <>
+              <TextInput placeholder="Your team score" value={teamAScore} onChangeText={setTeamAScore} keyboardType="numeric" />
+              <TextInput placeholder="Opponent score" value={teamBScore} onChangeText={setTeamBScore} keyboardType="numeric" />
+              <Pressable onPress={report}><Text>Report Score</Text></Pressable>
+            </>
+          )}
+          {myMatch.status === 'awaiting_confirmation' && myMatch.reported_by_team_id !== teamId && (
+            <Pressable onPress={confirm}><Text>Confirm Score</Text></Pressable>
+          )}
         </>
-      )}
-      {myMatch.status === 'awaiting_confirmation' && myMatch.reported_by_team_id !== teamId && (
-        <Pressable onPress={confirm}><Text>Confirm Score</Text></Pressable>
       )}
     </View>
   );

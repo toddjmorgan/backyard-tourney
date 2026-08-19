@@ -30,10 +30,15 @@ async function notifyIfMatchReady(matchId) {
     `SELECT event_id, team_a_id, team_b_id, station_label FROM matches WHERE id = $1`,
     [matchId]
   );
-  const { team_a_id: teamAId, team_b_id: teamBId, station_label: station } = rows[0];
+  const { event_id: eventId, team_a_id: teamAId, team_b_id: teamBId, station_label: station } = rows[0];
   if (!teamAId || !teamBId) return;
   const playerIds = [...(await playerIdsForTeam(teamAId)), ...(await playerIdsForTeam(teamBId))];
-  await sendPushToPlayers(playerIds, "You're up!", station ? `Head to ${station}` : 'Your match is ready');
+  await sendPushToPlayers(
+    playerIds,
+    "You're up!",
+    station ? `Head to ${station}` : 'Your match is ready',
+    { eventId }
+  );
 }
 
 module.exports = { sendPushToPlayers, playerIdsForTeam, notifyIfMatchReady };

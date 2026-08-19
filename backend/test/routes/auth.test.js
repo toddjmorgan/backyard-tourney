@@ -3,8 +3,49 @@ const { app } = require('../../src/app');
 const { pool } = require('../../src/db/pool');
 const { query } = require('../../src/db/pool');
 const magicLink = require('../../src/auth/magicLink');
+const { signAdminToken } = require('../../src/auth/middleware');
 
 afterAll(() => pool.end());
+
+async function makeAdmin() {
+  const { rows } = await query(
+    `INSERT INTO admins (email) VALUES ($1) RETURNING id`,
+    [`push-admin-${Date.now()}-${Math.random()}@example.com`]
+  );
+  return rows[0].id;
+}
+
+test('an authenticated admin can register an Expo push token, which is stored on their admins row', async () => {
+  const adminId = await makeAdmin();
+  const adminToken = signAdminToken(adminId);
+
+  await request(app)
+    .post('/api/v1/auth/push-token')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ expoPushToken: 'ExponentPushToken[admin-xyz]' })
+    .expect(200);
+
+  const { rows } = await query(`SELECT expo_push_token FROM admins WHERE id = $1`, [adminId]);
+  expect(rows[0].expo_push_token).toBe('ExponentPushToken[admin-xyz]');
+});
+
+test('registering a push token without a valid admin token is rejected (401)', async () => {
+  await request(app)
+    .post('/api/v1/auth/push-token')
+    .send({ expoPushToken: 'ExponentPushToken[admin-xyz]' })
+    .expect(401);
+});
+
+test('registering a push token without an expoPushToken body field returns 400, not a crash', async () => {
+  const adminId = await makeAdmin();
+  const adminToken = signAdminToken(adminId);
+
+  await request(app)
+    .post('/api/v1/auth/push-token')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({})
+    .expect(400);
+});
 
 test('request-link creates a token row and verify logs the admin in', async () => {
   const email = `admin-${Date.now()}@example.com`;

@@ -112,7 +112,8 @@ test('reportScore notifies the other team, not the reporting team', async () => 
   expect(sendPushToPlayers).toHaveBeenCalledWith(
     expect.anything(),
     'Score submitted',
-    'Confirm the reported score'
+    'Confirm the reported score',
+    { eventId: match.event_id }
   );
 });
 

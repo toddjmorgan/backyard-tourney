@@ -19,3 +19,17 @@ test('shows disputed matches with a resolve action', async () => {
 
   await waitFor(() => expect(screen.getByText(/Resolve/)).toBeTruthy());
 });
+
+test('a network failure on load shows an offline retry message instead of crashing', async () => {
+  const offlineError = new Error('You appear to be offline. Check your connection and try again.');
+  offlineError.isOffline = true;
+  apiRequest.mockRejectedValue(offlineError);
+
+  await render(
+    <NavigationContainer>
+      <AdminBracketScreen navigation={{ navigate: jest.fn() }} route={{ params: { eventId: 5, adminToken: 'tok' } }} />
+    </NavigationContainer>
+  );
+
+  await waitFor(() => expect(screen.getByText(/offline/i)).toBeTruthy());
+});

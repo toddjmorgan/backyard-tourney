@@ -55,3 +55,12 @@ CREATE TABLE matches (
   bye BOOLEAN NOT NULL DEFAULT false,
   station_label TEXT
 );
+
+-- Added in Task 15 for admin push-notification registration. Kept as a
+-- trailing ALTER (rather than folded into the CREATE TABLE admins above)
+-- because this file is also applied wholesale, with no IF NOT EXISTS guards,
+-- against already-migrated databases; adding it to CREATE TABLE would be a
+-- no-op there anyway since the table already exists, but keeping the new
+-- column as an explicit ALTER documents that it was a later addition. A
+-- brand-new database gets both statements in one run, in order.
+ALTER TABLE admins ADD COLUMN expo_push_token TEXT;

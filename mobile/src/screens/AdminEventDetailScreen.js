@@ -9,15 +9,24 @@ export default function AdminEventDetailScreen({ navigation, route }) {
   const [players, setPlayers] = useState([]);
   const [teams, setTeams] = useState([]);
   const [teamName, setTeamName] = useState('');
+  const [offlineMessage, setOfflineMessage] = useState(null);
 
   const load = useCallback(async () => {
-    // Correction: GET /events/:id requires requireAdmin + ownership check
-    // (fixed during Task 5's backend review — it used to leak join_code to
-    // any unauthenticated caller who could guess a numeric event id), so this
-    // fetch must include the admin token or it will 401.
-    setEvent(await apiRequest(`/events/${eventId}`, { token: adminToken }));
-    setPlayers(await apiRequest(`/events/${eventId}/players`));
-    setTeams(await apiRequest(`/events/${eventId}/teams`));
+    try {
+      // Correction: GET /events/:id requires requireAdmin + ownership check
+      // (fixed during Task 5's backend review — it used to leak join_code to
+      // any unauthenticated caller who could guess a numeric event id), so this
+      // fetch must include the admin token or it will 401.
+      setEvent(await apiRequest(`/events/${eventId}`, { token: adminToken }));
+      setPlayers(await apiRequest(`/events/${eventId}/players`));
+      setTeams(await apiRequest(`/events/${eventId}/teams`));
+      setOfflineMessage(null);
+    } catch (err) {
+      // A network failure keeps whatever we already loaded on screen instead
+      // of clearing it; a real error (bad auth, 500, etc.) still propagates.
+      if (!err.isOffline) throw err;
+      setOfflineMessage(err.message);
+    }
   }, [eventId, adminToken]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -38,10 +47,11 @@ export default function AdminEventDetailScreen({ navigation, route }) {
     navigation.navigate('AdminBracket', { eventId, adminToken });
   }
 
-  if (!event) return <Text>Loading…</Text>;
+  if (!event) return <Text>{offlineMessage || 'Loading…'}</Text>;
 
   return (
     <View style={{ padding: 16, gap: 12 }}>
+      {offlineMessage && <Text>{offlineMessage}</Text>}
       <Text>{event.name} — code: {event.join_code}</Text>
       <TextInput placeholder="Team name" value={teamName} onChangeText={setTeamName} />
       <Pressable onPress={createTeam}><Text>Add team</Text></Pressable>

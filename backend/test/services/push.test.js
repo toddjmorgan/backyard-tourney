@@ -86,4 +86,7 @@ test('notifyIfMatchReady sends a push to both teams players once both slots are 
   expect(messages).toHaveLength(2);
   expect(messages.map((m) => m.to).sort()).toEqual(['ExponentPushToken[aaa]', 'ExponentPushToken[bbb]']);
   expect(messages[0].body).toBe('Head to Court 2');
+  // The eventId in the data payload is what lets the mobile app's deep-link
+  // handler (App.js) route a tapped notification straight to PlayerMatch.
+  expect(messages[0].data).toEqual({ eventId });
 });

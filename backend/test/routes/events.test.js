@@ -91,6 +91,39 @@ test('GET /:id/players is public (no auth required) and returns id, name, team_i
   expect(playersRes.body[0].id).toBeTruthy();
 });
 
+test('joining with an expoPushToken stores it on the player row; joining without one leaves it null', async () => {
+  const adminId = await makeAdmin();
+  const adminToken = signAdminToken(adminId);
+  const createRes = await request(app)
+    .post('/api/v1/events')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ name: 'Horseshoes Hoedown', sportLabel: 'Horseshoes', format: 'round_robin', winConditionLabel: '' })
+    .expect(200);
+  const eventId = createRes.body.id;
+
+  const withTokenRes = await request(app)
+    .post(`/api/v1/events/${eventId}/join`)
+    .send({ joinCode: createRes.body.joinCode, name: 'Todd', expoPushToken: 'ExponentPushToken[xyz]' })
+    .expect(200);
+
+  const { rows: withTokenRows } = await query(
+    `SELECT expo_push_token FROM players WHERE id = $1`,
+    [withTokenRes.body.playerId]
+  );
+  expect(withTokenRows[0].expo_push_token).toBe('ExponentPushToken[xyz]');
+
+  const noTokenRes = await request(app)
+    .post(`/api/v1/events/${eventId}/join`)
+    .send({ joinCode: createRes.body.joinCode, name: 'Jamie' })
+    .expect(200);
+
+  const { rows: noTokenRows } = await query(
+    `SELECT expo_push_token FROM players WHERE id = $1`,
+    [noTokenRes.body.playerId]
+  );
+  expect(noTokenRows[0].expo_push_token).toBeNull();
+});
+
 test('joining with the wrong code fails', async () => {
   const adminId = await makeAdmin();
   const adminToken = signAdminToken(adminId);

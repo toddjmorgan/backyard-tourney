@@ -37,7 +37,7 @@ router.get('/:id/players', async (req, res) => {
 });
 
 router.post('/:id/join', async (req, res) => {
-  const { joinCode, name } = req.body;
+  const { joinCode, name, expoPushToken } = req.body;
   if (!joinCode || !name) return res.status(400).json({ error: 'joinCode and name are required' });
 
   const { rows: eventRows } = await query(
@@ -48,8 +48,8 @@ router.post('/:id/join', async (req, res) => {
 
   const deviceSessionToken = crypto.randomBytes(24).toString('hex');
   const { rows } = await query(
-    `INSERT INTO players (event_id, name, device_session_token) VALUES ($1, $2, $3) RETURNING id`,
-    [req.params.id, name, deviceSessionToken]
+    `INSERT INTO players (event_id, name, device_session_token, expo_push_token) VALUES ($1, $2, $3, $4) RETURNING id`,
+    [req.params.id, name, deviceSessionToken, expoPushToken || null]
   );
   res.json({ playerId: rows[0].id, deviceSessionToken });
 });
