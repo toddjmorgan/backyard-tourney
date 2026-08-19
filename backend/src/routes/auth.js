@@ -1,0 +1,22 @@
+const express = require('express');
+const magicLink = require('../auth/magicLink');
+const { signAdminToken } = require('../auth/middleware');
+
+const router = express.Router();
+
+router.post('/request-link', async (req, res) => {
+  const { email } = req.body;
+  if (!email) return res.status(400).json({ error: 'email is required' });
+  await magicLink.requestLink(email);
+  // Production: send `token` via SES. Tests read it via __lastIssuedTokenForTests.
+  res.json({ ok: true });
+});
+
+router.post('/verify', async (req, res) => {
+  const { email, token } = req.body;
+  const adminId = await magicLink.verify(email, token);
+  if (!adminId) return res.status(401).json({ error: 'Invalid or expired token' });
+  res.json({ authToken: signAdminToken(adminId) });
+});
+
+module.exports = router;
