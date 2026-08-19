@@ -25,8 +25,12 @@ router.post('/:id/report', requirePlayer, async (req, res) => {
   }
   const { teamAScore, teamBScore } = req.body;
   const teamId = await teamIdForPlayer(req.playerId);
-  await reportScore(req.params.id, teamId, teamAScore, teamBScore);
-  res.json({ ok: true });
+  try {
+    await reportScore(req.params.id, teamId, teamAScore, teamBScore);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(409).json({ error: err.message });
+  }
 });
 
 router.post('/:id/confirm', requirePlayer, async (req, res) => {
@@ -46,8 +50,13 @@ router.post('/:id/dispute', requirePlayer, async (req, res) => {
   if (!(await matchInPlayerEvent(req.params.id, req.eventId))) {
     return res.status(404).json({ error: 'Match not found' });
   }
-  await disputeScore(req.params.id);
-  res.json({ ok: true });
+  const teamId = await teamIdForPlayer(req.playerId);
+  try {
+    await disputeScore(req.params.id, teamId);
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(409).json({ error: err.message });
+  }
 });
 
 module.exports = router;

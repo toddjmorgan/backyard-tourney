@@ -4,6 +4,7 @@ const { app } = require('../../src/app');
 const { pool, query } = require('../../src/db/pool');
 const { signAdminToken } = require('../../src/auth/middleware');
 const { startEvent } = require('../../src/services/startEvent');
+const { __sendPushNotificationsAsync } = require('expo-server-sdk');
 
 afterAll(() => pool.end());
 
@@ -11,6 +12,14 @@ async function makeAdmin() {
   const { rows } = await query(
     `INSERT INTO admins (email) VALUES ($1) RETURNING id`,
     [`admin-${Date.now()}-${Math.random()}@example.com`]
+  );
+  return rows[0].id;
+}
+
+async function makeAdminWithPushToken(pushToken) {
+  const { rows } = await query(
+    `INSERT INTO admins (email, expo_push_token) VALUES ($1, $2) RETURNING id`,
+    [`admin-${Date.now()}-${Math.random()}@example.com`, pushToken]
   );
   return rows[0].id;
 }
@@ -135,6 +144,58 @@ test('dispute then admin override via HTTP force-confirms the match', async () =
   expect(rows[0].team_a_score).toBe(15);
 });
 
+test('disputing a match sends a push notification to the event admin\'s registered token', async () => {
+  const adminId = await makeAdminWithPushToken('ExponentPushToken[admin-dispute]');
+  const { matches } = await makeSingleElimEvent(adminId, 4);
+  const match = matches.find((m) => m.round_number === 1);
+  const playerA = await makePlayerOnTeam(match.event_id, match.team_a_id);
+  const playerB = await makePlayerOnTeam(match.event_id, match.team_b_id);
+
+  await request(app)
+    .post(`/api/v1/matches/${match.id}/report`)
+    .set('Authorization', `Bearer ${playerA.deviceSessionToken}`)
+    .send({ teamAScore: 21, teamBScore: 10 })
+    .expect(200);
+
+  __sendPushNotificationsAsync.mockClear();
+
+  await request(app)
+    .post(`/api/v1/matches/${match.id}/dispute`)
+    .set('Authorization', `Bearer ${playerB.deviceSessionToken}`)
+    .send({})
+    .expect(200);
+
+  expect(__sendPushNotificationsAsync).toHaveBeenCalledTimes(1);
+  const messages = __sendPushNotificationsAsync.mock.calls[0][0];
+  expect(messages).toHaveLength(1);
+  expect(messages[0].to).toBe('ExponentPushToken[admin-dispute]');
+  expect(messages[0].title).toBe('Score disputed');
+});
+
+test('disputing a match when the admin has no registered push token does not send a push or throw', async () => {
+  const adminId = await makeAdmin();
+  const { matches } = await makeSingleElimEvent(adminId, 4);
+  const match = matches.find((m) => m.round_number === 1);
+  const playerA = await makePlayerOnTeam(match.event_id, match.team_a_id);
+  const playerB = await makePlayerOnTeam(match.event_id, match.team_b_id);
+
+  await request(app)
+    .post(`/api/v1/matches/${match.id}/report`)
+    .set('Authorization', `Bearer ${playerA.deviceSessionToken}`)
+    .send({ teamAScore: 21, teamBScore: 10 })
+    .expect(200);
+
+  __sendPushNotificationsAsync.mockClear();
+
+  await request(app)
+    .post(`/api/v1/matches/${match.id}/dispute`)
+    .set('Authorization', `Bearer ${playerB.deviceSessionToken}`)
+    .send({})
+    .expect(200);
+
+  expect(__sendPushNotificationsAsync).not.toHaveBeenCalled();
+});
+
 test('a player from a different event cannot report a score on this event\'s match (404)', async () => {
   const adminId = await makeAdmin();
   const { matches } = await makeSingleElimEvent(adminId, 4);
@@ -222,6 +283,89 @@ test('an admin who does not own the event cannot override this event\'s match (4
 
   const { rows } = await query(`SELECT status FROM matches WHERE id = $1`, [match.id]);
   expect(rows[0].status).toBe('awaiting_confirmation');
+});
+
+test('IMPORTANT: a player on a third, unrelated team in the same event cannot report a score on a match that is not theirs (409)', async () => {
+  const adminId = await makeAdmin();
+  const { matches } = await makeSingleElimEvent(adminId, 4);
+  const match = matches.find((m) => m.round_number === 1);
+  const { rows: thirdTeamRows } = await query(
+    `INSERT INTO teams (event_id, name) VALUES ($1, 'Third Team') RETURNING id`,
+    [match.event_id]
+  );
+  const thirdTeamPlayer = await makePlayerOnTeam(match.event_id, thirdTeamRows[0].id);
+
+  await request(app)
+    .post(`/api/v1/matches/${match.id}/report`)
+    .set('Authorization', `Bearer ${thirdTeamPlayer.deviceSessionToken}`)
+    .send({ teamAScore: 21, teamBScore: 10 })
+    .expect(409);
+
+  const { rows } = await query(`SELECT status FROM matches WHERE id = $1`, [match.id]);
+  expect(rows[0].status).toBe('pending');
+});
+
+test('IMPORTANT: an unassigned player (no team) cannot report a score on any match in their event (409)', async () => {
+  const adminId = await makeAdmin();
+  const { matches } = await makeSingleElimEvent(adminId, 4);
+  const match = matches.find((m) => m.round_number === 1);
+  const unassigned = await makeUnassignedPlayer(match.event_id);
+
+  await request(app)
+    .post(`/api/v1/matches/${match.id}/report`)
+    .set('Authorization', `Bearer ${unassigned.deviceSessionToken}`)
+    .send({ teamAScore: 21, teamBScore: 10 })
+    .expect(409);
+
+  const { rows } = await query(`SELECT status FROM matches WHERE id = $1`, [match.id]);
+  expect(rows[0].status).toBe('pending');
+});
+
+test('IMPORTANT: a player on a third, unrelated team cannot confirm a score on a match that is not theirs (409)', async () => {
+  const adminId = await makeAdmin();
+  const { matches } = await makeSingleElimEvent(adminId, 4);
+  const match = matches.find((m) => m.round_number === 1);
+  const playerA = await makePlayerOnTeam(match.event_id, match.team_a_id);
+  const { rows: thirdTeamRows } = await query(
+    `INSERT INTO teams (event_id, name) VALUES ($1, 'Third Team') RETURNING id`,
+    [match.event_id]
+  );
+  const thirdTeamPlayer = await makePlayerOnTeam(match.event_id, thirdTeamRows[0].id);
+
+  await request(app)
+    .post(`/api/v1/matches/${match.id}/report`)
+    .set('Authorization', `Bearer ${playerA.deviceSessionToken}`)
+    .send({ teamAScore: 21, teamBScore: 10 })
+    .expect(200);
+
+  await request(app)
+    .post(`/api/v1/matches/${match.id}/confirm`)
+    .set('Authorization', `Bearer ${thirdTeamPlayer.deviceSessionToken}`)
+    .send({})
+    .expect(409);
+
+  const { rows } = await query(`SELECT status FROM matches WHERE id = $1`, [match.id]);
+  expect(rows[0].status).toBe('awaiting_confirmation');
+});
+
+test('IMPORTANT: a player on a third, unrelated team cannot dispute a match that is not theirs (409)', async () => {
+  const adminId = await makeAdmin();
+  const { matches } = await makeSingleElimEvent(adminId, 4);
+  const match = matches.find((m) => m.round_number === 1);
+  const { rows: thirdTeamRows } = await query(
+    `INSERT INTO teams (event_id, name) VALUES ($1, 'Third Team') RETURNING id`,
+    [match.event_id]
+  );
+  const thirdTeamPlayer = await makePlayerOnTeam(match.event_id, thirdTeamRows[0].id);
+
+  await request(app)
+    .post(`/api/v1/matches/${match.id}/dispute`)
+    .set('Authorization', `Bearer ${thirdTeamPlayer.deviceSessionToken}`)
+    .send({})
+    .expect(409);
+
+  const { rows } = await query(`SELECT status FROM matches WHERE id = $1`, [match.id]);
+  expect(rows[0].status).toBe('pending');
 });
 
 test('acting on a nonexistent match returns 404, not a 500', async () => {

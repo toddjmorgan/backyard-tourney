@@ -34,6 +34,10 @@ test('tapping a team name for a player calls assign with that player id and team
 
   await waitFor(() => expect(screen.getByText('The Bean Bandits')).toBeTruthy());
 
+  // Players are required to type the numeric event id on JoinEventScreen
+  // alongside the join code, so the admin needs to see it somewhere too.
+  expect(screen.getByText(/ID: 42/)).toBeTruthy();
+
   fireEvent.press(screen.getByText('The Bean Bandits'));
 
   await waitFor(() =>

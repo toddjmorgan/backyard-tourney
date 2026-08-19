@@ -9,7 +9,10 @@ router.post('/request-link', async (req, res) => {
   const { email } = req.body;
   if (!email) return res.status(400).json({ error: 'email is required' });
   await magicLink.requestLink(email);
-  // Production: send `token` via SES. Tests read it via __lastIssuedTokenForTests.
+  // v1: the token is logged to the server console (see magicLink.js), not
+  // emailed — retrieve it via `pm2 logs backyard-tourney-api`. Real email
+  // delivery (e.g. AWS SES) is a follow-up item. Tests read it via
+  // __lastIssuedTokenForTests instead of scraping logs.
   res.json({ ok: true });
 });
 

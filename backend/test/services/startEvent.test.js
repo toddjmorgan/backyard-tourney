@@ -1,5 +1,6 @@
 jest.mock('../../src/services/push', () => ({
   sendPushToPlayers: jest.fn().mockResolvedValue(undefined),
+  sendPushToToken: jest.fn().mockResolvedValue(undefined),
   playerIdsForTeam: jest.fn().mockResolvedValue([]),
   notifyIfMatchReady: jest.fn().mockResolvedValue(undefined),
 }));
@@ -123,7 +124,7 @@ test('starting an already-started event fails cleanly and does not insert a dupl
   );
 });
 
-test('notifies every round-1 non-bye match, and skips the bye and later-round matches', async () => {
+test('notifies every round-1 non-bye match plus the final (via the bye advancing into it), and never the bye match itself', async () => {
   const { eventId } = await makeEventWithTeams('single_elim', 3);
   await startEvent(eventId);
 
@@ -132,10 +133,15 @@ test('notifies every round-1 non-bye match, and skips the bye and later-round ma
   const round1Bye = matches.find((m) => m.round_number === 1 && m.bye);
   const final = matches.find((m) => m.round_number === 2);
 
-  expect(notifyIfMatchReady).toHaveBeenCalledTimes(1);
+  // Two calls: the round-1 notify loop fires for the real round-1 match, and
+  // the bye's advanceWinner call (Pass 3) fires for the final it advances
+  // into (notifyIfMatchReady itself decides whether both slots are filled —
+  // here it isn't yet, since only the bye side has advanced — but the mock
+  // just records that it was asked).
+  expect(notifyIfMatchReady).toHaveBeenCalledTimes(2);
   expect(notifyIfMatchReady).toHaveBeenCalledWith(round1NonBye.id);
+  expect(notifyIfMatchReady).toHaveBeenCalledWith(final.id);
   expect(notifyIfMatchReady).not.toHaveBeenCalledWith(round1Bye.id);
-  expect(notifyIfMatchReady).not.toHaveBeenCalledWith(final.id);
 });
 
 test('notifies every round-1 match in a round-robin event with no byes', async () => {
@@ -147,6 +153,104 @@ test('notifies every round-1 match in a round-robin event with no byes', async (
   for (const m of matches) {
     expect(notifyIfMatchReady).toHaveBeenCalledWith(m.id);
   }
+});
+
+test('CRITICAL: a 3-team single-elim bracket advances the bye winner into the final so the final can fill both slots', async () => {
+  const { eventId } = await makeEventWithTeams('single_elim', 3);
+  await startEvent(eventId);
+
+  const { rows: matches } = await query(
+    `SELECT * FROM matches WHERE event_id = $1 ORDER BY round_number, id`,
+    [eventId]
+  );
+  const bye = matches.find((m) => m.round_number === 1 && m.bye);
+  const final = matches.find((m) => m.round_number === 2);
+
+  // Before this fix, the bye's winner never reached next_match_id, so the
+  // final's team_a_id/team_b_id would both still be null.
+  expect([final.team_a_id, final.team_b_id]).toContain(bye.winner_team_id);
+  expect(final.team_a_id === null && final.team_b_id === null).toBe(false);
+});
+
+test('CRITICAL: a 5-team single-elim bracket (bracket size 8, 3 byes) advances all three byes, including two byes feeding the same match', async () => {
+  const { eventId } = await makeEventWithTeams('single_elim', 5);
+  await startEvent(eventId);
+
+  const { rows: matches } = await query(
+    `SELECT * FROM matches WHERE event_id = $1 ORDER BY round_number, id`,
+    [eventId]
+  );
+  const byes = matches.filter((m) => m.round_number === 1 && m.bye);
+  expect(byes).toHaveLength(3);
+
+  for (const bye of byes) {
+    const nextMatch = matches.find((m) => m.id === bye.next_match_id);
+    expect(nextMatch).toBeTruthy();
+    expect([nextMatch.team_a_id, nextMatch.team_b_id]).toContain(bye.winner_team_id);
+  }
+
+  // Any round-2 match with both a and b filled must actually be the correct
+  // pair of winners feeding into it (not e.g. one bye winner duplicated into
+  // both slots).
+  const round2 = matches.filter((m) => m.round_number === 2);
+  for (const m of round2) {
+    if (m.team_a_id !== null && m.team_b_id !== null) {
+      const feeders = matches.filter((f) => f.next_match_id === m.id);
+      expect(feeders).toHaveLength(2);
+      const feederWinners = feeders.filter((f) => f.winner_team_id !== null).map((f) => f.winner_team_id);
+      for (const w of feederWinners) {
+        expect([m.team_a_id, m.team_b_id]).toContain(w);
+      }
+    }
+  }
+});
+
+test('IMPORTANT: two concurrent start-taps on the same event race safely — exactly one wins, no duplicate match set', async () => {
+  const { eventId } = await makeEventWithTeams('round_robin', 4);
+
+  // Pre-warm the pool so both calls actually run concurrently rather than
+  // serializing behind a cold connection setup (same technique used by the
+  // magic-link concurrency test).
+  await Promise.all(Array.from({ length: 8 }, () => query('select pg_sleep(0)')));
+
+  const outcomes = await Promise.allSettled([startEvent(eventId), startEvent(eventId)]);
+  const fulfilled = outcomes.filter((o) => o.status === 'fulfilled');
+  const rejected = outcomes.filter((o) => o.status === 'rejected');
+
+  expect(fulfilled).toHaveLength(1);
+  expect(rejected).toHaveLength(1);
+
+  const { rows: matches } = await query(`SELECT * FROM matches WHERE event_id = $1`, [eventId]);
+  expect(matches).toHaveLength(6); // one full round-robin set, not two
+
+  const { rows: eventRows } = await query(`SELECT status FROM events WHERE id = $1`, [eventId]);
+  expect(eventRows[0].status).toBe('active');
+});
+
+test('IMPORTANT: withTransaction (startEvent\'s transaction helper) rolls back every statement when the callback throws partway through', async () => {
+  // This directly exercises the rollback path startEvent.js relies on: an
+  // UPDATE that would otherwise commit (flipping status to 'active') must
+  // not survive when a later statement in the same callback throws.
+  const { withTransaction } = require('../../src/db/pool');
+  const { eventId } = await makeEventWithTeams('round_robin', 4);
+
+  await expect(
+    withTransaction(async (client) => {
+      await client.query(`UPDATE events SET status = 'active' WHERE id = $1`, [eventId]);
+      const { rows } = await client.query(
+        `INSERT INTO teams (event_id, name) VALUES ($1, 'Injected') RETURNING id`,
+        [eventId]
+      );
+      expect(rows).toHaveLength(1); // the insert itself succeeded within the transaction...
+      throw new Error('Injected failure for test');
+    })
+  ).rejects.toThrow('Injected failure for test');
+
+  // ...but neither the status flip nor the insert survives the rollback.
+  const { rows: eventRows } = await query(`SELECT status FROM events WHERE id = $1`, [eventId]);
+  expect(eventRows[0].status).toBe('draft');
+  const { rows: teamRows } = await query(`SELECT * FROM teams WHERE event_id = $1 AND name = 'Injected'`, [eventId]);
+  expect(teamRows).toHaveLength(0);
 });
 
 test('a rejected notifyIfMatchReady does not make startEvent reject', async () => {

@@ -52,7 +52,7 @@ export default function AdminEventDetailScreen({ navigation, route }) {
   return (
     <View style={{ padding: 16, gap: 12 }}>
       {offlineMessage && <Text>{offlineMessage}</Text>}
-      <Text>{event.name} — code: {event.join_code}</Text>
+      <Text>{event.name} (ID: {event.id}) — code: {event.join_code}</Text>
       <TextInput placeholder="Team name" value={teamName} onChangeText={setTeamName} />
       <Pressable onPress={createTeam}><Text>Add team</Text></Pressable>
       <FlatList

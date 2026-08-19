@@ -15,7 +15,15 @@ export default function AdminLoginScreen({ navigation }) {
 
   async function verify() {
     const res = await apiRequest('/auth/verify', { method: 'POST', body: { email, token } });
-    const expoPushToken = await registerForPush();
+    // Push registration is best-effort only (see JoinEventScreen.js for the
+    // same reasoning) — a throw here (e.g. missing EAS projectId) must never
+    // block a successful login.
+    let expoPushToken = null;
+    try {
+      expoPushToken = await registerForPush();
+    } catch (err) {
+      console.error('registerForPush failed; logging in without push:', err);
+    }
     if (expoPushToken) {
       await apiRequest('/auth/push-token', { method: 'POST', token: res.authToken, body: { expoPushToken } });
     }

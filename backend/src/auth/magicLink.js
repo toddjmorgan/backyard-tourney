@@ -9,8 +9,13 @@ function hashToken(token) {
 
 async function requestLink(email) {
   const token = crypto.randomBytes(24).toString('hex');
-  lastIssuedTokenForTests = token; // test-only hook; production sends this via SES instead
+  lastIssuedTokenForTests = token; // test-only hook; tests read the token this way instead of an inbox
   const expiresAt = new Date(Date.now() + 15 * 60 * 1000);
+  // v1 stopgap: real email delivery (e.g. AWS SES) is a follow-up item, not
+  // built yet. Until then, this is the only place the plaintext token is
+  // ever surfaced outside the test hook above, so an operator retrieves it
+  // via `pm2 logs backyard-tourney-api` after an admin requests a login link.
+  console.log(`[magic-link] Login token for ${email}: ${token} (valid 15 min)`);
   await query(
     `INSERT INTO magic_link_tokens (email, token_hash, expires_at) VALUES ($1, $2, $3)`,
     [email, hashToken(token), expiresAt]

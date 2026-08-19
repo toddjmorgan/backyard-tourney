@@ -5,18 +5,97 @@ import { apiRequest } from '../api/client';
 
 const POLL_INTERVAL_MS = 4000;
 
+// One row per actionable match. In round robin every match is simultaneously
+// in round 1, so a team can have several actionable matches at once (e.g.
+// playing 3 opponents) — this renders each independently with its own score
+// inputs and Report/Confirm/Dispute controls, rather than picking an
+// arbitrary single "my match" via .find().
+function MatchRow({ match, teamId, deviceSessionToken, onDone }) {
+  const [myScoreInput, setMyScoreInput] = useState('');
+  const [opponentScoreInput, setOpponentScoreInput] = useState('');
+
+  const iAmTeamA = match.team_a_id === teamId;
+  const opponentTeamId = iAmTeamA ? match.team_b_id : match.team_a_id;
+
+  async function report() {
+    // The inputs are always labeled "Your team score"/"Opponent score"
+    // relative to whichever side of the match this player's team is on — they
+    // are NOT always team A's/team B's score. If this player's team is
+    // team_b_id, "your score" belongs in teamBScore, not teamAScore, or the
+    // backend's team_a_score > team_b_score winner computation silently picks
+    // the wrong winner.
+    const mine = parseInt(myScoreInput, 10);
+    const theirs = parseInt(opponentScoreInput, 10);
+    await apiRequest(`/matches/${match.id}/report`, {
+      method: 'POST',
+      token: deviceSessionToken,
+      body: {
+        teamAScore: iAmTeamA ? mine : theirs,
+        teamBScore: iAmTeamA ? theirs : mine,
+      },
+    });
+    onDone();
+  }
+
+  async function confirm() {
+    await apiRequest(`/matches/${match.id}/confirm`, { method: 'POST', token: deviceSessionToken });
+    onDone();
+  }
+
+  async function dispute() {
+    await apiRequest(`/matches/${match.id}/dispute`, { method: 'POST', token: deviceSessionToken });
+    onDone();
+  }
+
+  return (
+    <View style={{ gap: 8, paddingVertical: 8 }}>
+      <Text>Match vs team {opponentTeamId}</Text>
+      {match.status === 'pending' && (
+        <>
+          <TextInput
+            placeholder="Your team score"
+            value={myScoreInput}
+            onChangeText={setMyScoreInput}
+            keyboardType="numeric"
+          />
+          <TextInput
+            placeholder="Opponent score"
+            value={opponentScoreInput}
+            onChangeText={setOpponentScoreInput}
+            keyboardType="numeric"
+          />
+          <Pressable onPress={report}>
+            <Text>Report Score</Text>
+          </Pressable>
+        </>
+      )}
+      {match.status === 'awaiting_confirmation' && match.reported_by_team_id !== teamId && (
+        <>
+          <Text>
+            Reported score: {match.team_a_score} - {match.team_b_score}
+          </Text>
+          <Pressable onPress={confirm}>
+            <Text>Confirm Score</Text>
+          </Pressable>
+          <Pressable onPress={dispute}>
+            <Text>Dispute</Text>
+          </Pressable>
+        </>
+      )}
+    </View>
+  );
+}
+
 export default function PlayerMatchScreen({ route }) {
   // The join flow (JoinEventScreen) never passes a teamId — a player has no
   // team until the admin assigns one later via the team-picker. So teamId is
   // resolved here at runtime from the public /players list (keyed by
   // playerId, which the join flow does pass), re-checked on every load/poll
-  // so this screen naturally starts finding the match once the admin assigns
+  // so this screen naturally starts finding matches once the admin assigns
   // a team, with no manual refresh or re-navigation required.
   const { eventId, deviceSessionToken, playerId } = route.params;
   const [matches, setMatches] = useState([]);
   const [teamId, setTeamId] = useState(null);
-  const [teamAScore, setTeamAScore] = useState('');
-  const [teamBScore, setTeamBScore] = useState('');
   const [offlineMessage, setOfflineMessage] = useState(null);
 
   const load = useCallback(async () => {
@@ -46,48 +125,32 @@ export default function PlayerMatchScreen({ route }) {
     }, [load])
   );
 
-  const myMatch = matches.find(
+  // All of the team's actionable matches, not just the first — in round
+  // robin every match is simultaneously in round 1, so there can be several.
+  const myMatches = matches.filter(
     (m) =>
       teamId != null &&
       (m.team_a_id === teamId || m.team_b_id === teamId) &&
       ['pending', 'awaiting_confirmation'].includes(m.status)
   );
 
-  async function report() {
-    await apiRequest(`/matches/${myMatch.id}/report`, {
-      method: 'POST',
-      token: deviceSessionToken,
-      body: { teamAScore: parseInt(teamAScore, 10), teamBScore: parseInt(teamBScore, 10) },
-    });
-    load();
-  }
-
-  async function confirm() {
-    await apiRequest(`/matches/${myMatch.id}/confirm`, { method: 'POST', token: deviceSessionToken });
-    load();
-  }
-
   return (
     <View style={{ padding: 16, gap: 12 }}>
       {offlineMessage && <Text>{offlineMessage}</Text>}
       {teamId == null ? (
         <Text>Waiting to be assigned to a team.</Text>
-      ) : !myMatch ? (
+      ) : myMatches.length === 0 ? (
         <Text>No match ready yet — check back soon.</Text>
       ) : (
-        <>
-          <Text>Match vs team {myMatch.team_a_id === teamId ? myMatch.team_b_id : myMatch.team_a_id}</Text>
-          {myMatch.status === 'pending' && (
-            <>
-              <TextInput placeholder="Your team score" value={teamAScore} onChangeText={setTeamAScore} keyboardType="numeric" />
-              <TextInput placeholder="Opponent score" value={teamBScore} onChangeText={setTeamBScore} keyboardType="numeric" />
-              <Pressable onPress={report}><Text>Report Score</Text></Pressable>
-            </>
-          )}
-          {myMatch.status === 'awaiting_confirmation' && myMatch.reported_by_team_id !== teamId && (
-            <Pressable onPress={confirm}><Text>Confirm Score</Text></Pressable>
-          )}
-        </>
+        myMatches.map((m) => (
+          <MatchRow
+            key={m.id}
+            match={m}
+            teamId={teamId}
+            deviceSessionToken={deviceSessionToken}
+            onDone={load}
+          />
+        ))
       )}
     </View>
   );

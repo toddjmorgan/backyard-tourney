@@ -127,11 +127,11 @@ test('a failed poll due to being offline keeps showing the last-known match and 
   jest.useRealTimers();
 });
 
-test('reporting a score posts the resolved team-relative payload and confirming uses the resolved team id', async () => {
+test('confirming an awaiting-confirmation match posts to the resolved match/team id', async () => {
   apiRequest.mockImplementation((path) => {
     if (path === '/events/5/bracket') {
       return Promise.resolve({
-        matches: [{ id: 9, status: 'awaiting_confirmation', team_a_id: 1, team_b_id: 2, reported_by_team_id: 2 }],
+        matches: [{ id: 9, status: 'awaiting_confirmation', team_a_id: 1, team_b_id: 2, reported_by_team_id: 2, team_a_score: 21, team_b_score: 10 }],
         standings: null,
       });
     }
@@ -149,5 +149,137 @@ test('reporting a score posts the resolved team-relative payload and confirming 
 
   await waitFor(() =>
     expect(apiRequest).toHaveBeenCalledWith('/matches/9/confirm', { method: 'POST', token: 'tok' })
+  );
+});
+
+test('CRITICAL: reporting a score as team A posts teamAScore/teamBScore un-swapped', async () => {
+  apiRequest.mockImplementation((path) => {
+    if (path === '/events/5/bracket') {
+      return Promise.resolve({
+        matches: [{ id: 9, status: 'pending', team_a_id: 1, team_b_id: 2 }],
+        standings: null,
+      });
+    }
+    if (path === '/events/5/players') {
+      return Promise.resolve([{ id: 1, name: 'Todd', team_id: 1 }]);
+    }
+    return Promise.resolve({});
+  });
+
+  await renderScreen({ eventId: 5, deviceSessionToken: 'tok', playerId: 1 });
+
+  await waitFor(() => expect(screen.getByText('Report Score')).toBeTruthy());
+
+  await fireEvent.changeText(screen.getByPlaceholderText('Your team score'), '21');
+  await fireEvent.changeText(screen.getByPlaceholderText('Opponent score'), '10');
+  await fireEvent.press(screen.getByText('Report Score'));
+
+  await waitFor(() =>
+    expect(apiRequest).toHaveBeenCalledWith('/matches/9/report', {
+      method: 'POST',
+      token: 'tok',
+      body: { teamAScore: 21, teamBScore: 10 },
+    })
+  );
+});
+
+test('CRITICAL: reporting a score as team B swaps "your score"/"opponent score" into teamBScore/teamAScore', async () => {
+  apiRequest.mockImplementation((path) => {
+    if (path === '/events/5/bracket') {
+      return Promise.resolve({
+        // This player's team (2) is team_b_id here, not team_a_id.
+        matches: [{ id: 9, status: 'pending', team_a_id: 1, team_b_id: 2 }],
+        standings: null,
+      });
+    }
+    if (path === '/events/5/players') {
+      return Promise.resolve([{ id: 1, name: 'Todd', team_id: 2 }]);
+    }
+    return Promise.resolve({});
+  });
+
+  await renderScreen({ eventId: 5, deviceSessionToken: 'tok', playerId: 1 });
+
+  await waitFor(() => expect(screen.getByText('Report Score')).toBeTruthy());
+
+  // "Your score" (X=21) belongs to team B (this player's team); "opponent
+  // score" (Y=10) belongs to team A. The posted body must be swapped
+  // accordingly: { teamAScore: 10, teamBScore: 21 }.
+  await fireEvent.changeText(screen.getByPlaceholderText('Your team score'), '21');
+  await fireEvent.changeText(screen.getByPlaceholderText('Opponent score'), '10');
+  await fireEvent.press(screen.getByText('Report Score'));
+
+  await waitFor(() =>
+    expect(apiRequest).toHaveBeenCalledWith('/matches/9/report', {
+      method: 'POST',
+      token: 'tok',
+      body: { teamAScore: 10, teamBScore: 21 },
+    })
+  );
+});
+
+test('shows the reported score and a Dispute button alongside Confirm Score', async () => {
+  apiRequest.mockImplementation((path) => {
+    if (path === '/events/5/bracket') {
+      return Promise.resolve({
+        matches: [{ id: 9, status: 'awaiting_confirmation', team_a_id: 1, team_b_id: 2, reported_by_team_id: 2, team_a_score: 21, team_b_score: 10 }],
+        standings: null,
+      });
+    }
+    if (path === '/events/5/players') {
+      return Promise.resolve([{ id: 1, name: 'Todd', team_id: 1 }]);
+    }
+    return Promise.resolve({});
+  });
+
+  await renderScreen({ eventId: 5, deviceSessionToken: 'tok', playerId: 1 });
+
+  await waitFor(() => expect(screen.getByText('Confirm Score')).toBeTruthy());
+  expect(screen.getByText('Reported score: 21 - 10')).toBeTruthy();
+  expect(screen.getByText('Dispute')).toBeTruthy();
+
+  await fireEvent.press(screen.getByText('Dispute'));
+
+  await waitFor(() =>
+    expect(apiRequest).toHaveBeenCalledWith('/matches/9/dispute', { method: 'POST', token: 'tok' })
+  );
+});
+
+test('a team playing multiple simultaneous round-robin matches sees and can act on all of them independently', async () => {
+  apiRequest.mockImplementation((path) => {
+    if (path === '/events/5/bracket') {
+      return Promise.resolve({
+        matches: [
+          { id: 9, status: 'pending', team_a_id: 1, team_b_id: 2 },
+          { id: 10, status: 'pending', team_a_id: 1, team_b_id: 3 },
+        ],
+        standings: null,
+      });
+    }
+    if (path === '/events/5/players') {
+      return Promise.resolve([{ id: 1, name: 'Todd', team_id: 1 }]);
+    }
+    return Promise.resolve({});
+  });
+
+  await renderScreen({ eventId: 5, deviceSessionToken: 'tok', playerId: 1 });
+
+  await waitFor(() => expect(screen.getAllByText('Report Score')).toHaveLength(2));
+  expect(screen.getByText('Match vs team 2')).toBeTruthy();
+  expect(screen.getByText('Match vs team 3')).toBeTruthy();
+
+  const [firstScoreInput] = screen.getAllByPlaceholderText('Your team score');
+  await fireEvent.changeText(firstScoreInput, '21');
+  const [firstOpponentInput] = screen.getAllByPlaceholderText('Opponent score');
+  await fireEvent.changeText(firstOpponentInput, '10');
+  const [firstReportButton] = screen.getAllByText('Report Score');
+  await fireEvent.press(firstReportButton);
+
+  await waitFor(() =>
+    expect(apiRequest).toHaveBeenCalledWith('/matches/9/report', {
+      method: 'POST',
+      token: 'tok',
+      body: { teamAScore: 21, teamBScore: 10 },
+    })
   );
 });

@@ -23,6 +23,15 @@ async function playerIdsForTeam(teamId) {
   return rows.map((r) => r.id);
 }
 
+// Like sendPushToPlayers, but for a single already-known Expo push token
+// (e.g. an admin's, looked up via events.admin_id/admins.expo_push_token
+// rather than the players table) instead of a list of player ids.
+async function sendPushToToken(expoPushToken, title, body, data = {}) {
+  if (!expoPushToken) return;
+  if (typeof Expo.isExpoPushToken === 'function' && !Expo.isExpoPushToken(expoPushToken)) return;
+  await expo.sendPushNotificationsAsync([{ to: expoPushToken, sound: 'default', title, body, data }]);
+}
+
 // Lives here (rather than in scoring.js) so both scoring.js and startEvent.js
 // can import it without creating a circular dependency between them.
 async function notifyIfMatchReady(matchId) {
@@ -41,4 +50,4 @@ async function notifyIfMatchReady(matchId) {
   );
 }
 
-module.exports = { sendPushToPlayers, playerIdsForTeam, notifyIfMatchReady };
+module.exports = { sendPushToPlayers, sendPushToToken, playerIdsForTeam, notifyIfMatchReady };

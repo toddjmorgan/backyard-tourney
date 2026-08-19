@@ -1,5 +1,6 @@
 jest.mock('../../src/services/push', () => ({
   sendPushToPlayers: jest.fn().mockResolvedValue(undefined),
+  sendPushToToken: jest.fn().mockResolvedValue(undefined),
   playerIdsForTeam: jest.fn().mockResolvedValue([]),
   notifyIfMatchReady: jest.fn().mockResolvedValue(undefined),
 }));
@@ -7,17 +8,19 @@ jest.mock('../../src/services/push', () => ({
 const { pool, query } = require('../../src/db/pool');
 const { startEvent } = require('../../src/services/startEvent');
 const { reportScore, confirmScore, disputeScore, overrideScore } = require('../../src/services/scoring');
-const { sendPushToPlayers, playerIdsForTeam, notifyIfMatchReady } = require('../../src/services/push');
+const { sendPushToPlayers, sendPushToToken, playerIdsForTeam, notifyIfMatchReady } = require('../../src/services/push');
 
 afterAll(() => pool.end());
 
 beforeEach(() => {
   sendPushToPlayers.mockClear();
+  sendPushToToken.mockClear();
   playerIdsForTeam.mockClear();
   notifyIfMatchReady.mockClear();
   // Restore default resolved behavior in case an earlier test overrode it
   // with a mockRejectedValueOnce/mockImplementationOnce.
   sendPushToPlayers.mockResolvedValue(undefined);
+  sendPushToToken.mockResolvedValue(undefined);
   playerIdsForTeam.mockResolvedValue([]);
   notifyIfMatchReady.mockResolvedValue(undefined);
 });
@@ -78,6 +81,24 @@ test('dispute marks the match disputed, and admin override force-confirms it', a
   expect(rows[0].status).toBe('confirmed');
   expect(rows[0].winner_team_id).toBe(match.team_b_id);
   expect(rows[0].team_a_score).toBe(15);
+});
+
+test('IMPORTANT: reportScore/confirmScore/disputeScore reject a team id that is not actually in the match', async () => {
+  const { matches } = await makeSingleElimEvent(4);
+  const match = matches.find((m) => m.round_number === 1);
+  const otherMatch = matches.find((m) => m.round_number === 1 && m.id !== match.id);
+  // otherMatch.team_a_id is a real team, but not part of `match`.
+  const thirdTeamId = otherMatch.team_a_id;
+
+  await expect(reportScore(match.id, thirdTeamId, 21, 10)).rejects.toThrow();
+  await expect(reportScore(match.id, null, 21, 10)).rejects.toThrow();
+
+  await reportScore(match.id, match.team_a_id, 21, 10);
+  await expect(confirmScore(match.id, thirdTeamId)).rejects.toThrow();
+  await expect(disputeScore(match.id, thirdTeamId)).rejects.toThrow();
+
+  const { rows } = await query(`SELECT status FROM matches WHERE id = $1`, [match.id]);
+  expect(rows[0].status).toBe('awaiting_confirmation');
 });
 
 test('a team cannot confirm its own reported score', async () => {
@@ -145,7 +166,7 @@ test('overrideScore also notifies the next match via advanceWinner', async () =>
   const match = matches.find((m) => m.round_number === 1);
 
   await reportScore(match.id, match.team_a_id, 21, 10);
-  await disputeScore(match.id);
+  await disputeScore(match.id, match.team_b_id);
   notifyIfMatchReady.mockClear();
   await overrideScore(match.id, 15, 21, match.team_b_id);
 
@@ -178,6 +199,56 @@ test('a rejected notifyIfMatchReady does not make confirmScore/overrideScore rej
   const { rows } = await query(`SELECT status, winner_team_id FROM matches WHERE id = $1`, [match.id]);
   expect(rows[0].status).toBe('confirmed');
   expect(rows[0].winner_team_id).toBe(match.team_a_id);
+  expect(consoleError).toHaveBeenCalled();
+  consoleError.mockRestore();
+});
+
+test('disputeScore notifies the event admin via sendPushToToken when a push token is registered', async () => {
+  const { eventId, matches } = await makeSingleElimEvent(4);
+  const match = matches.find((m) => m.round_number === 1);
+  const { rows: eventRows } = await query(`SELECT admin_id FROM events WHERE id = $1`, [eventId]);
+  await query(`UPDATE admins SET expo_push_token = $1 WHERE id = $2`, ['ExponentPushToken[admin-1]', eventRows[0].admin_id]);
+
+  await reportScore(match.id, match.team_a_id, 21, 10);
+  sendPushToToken.mockClear();
+  await disputeScore(match.id, match.team_b_id);
+
+  expect(sendPushToToken).toHaveBeenCalledWith(
+    'ExponentPushToken[admin-1]',
+    'Score disputed',
+    expect.any(String),
+    { matchId: match.id }
+  );
+});
+
+test('disputeScore does not call sendPushToToken when the admin has no push token registered', async () => {
+  const { matches } = await makeSingleElimEvent(4);
+  const match = matches.find((m) => m.round_number === 1);
+
+  await reportScore(match.id, match.team_a_id, 21, 10);
+  sendPushToToken.mockClear();
+  await disputeScore(match.id, match.team_b_id);
+
+  expect(sendPushToToken).not.toHaveBeenCalled();
+});
+
+test('a rejected sendPushToToken does not make disputeScore reject', async () => {
+  const { matches } = await makeSingleElimEvent(4);
+  const match = matches.find((m) => m.round_number === 1);
+  await query(
+    `UPDATE admins SET expo_push_token = 'ExponentPushToken[admin-err]'
+     WHERE id = (SELECT admin_id FROM events WHERE id = $1)`,
+    [match.event_id]
+  );
+
+  await reportScore(match.id, match.team_a_id, 21, 10);
+  sendPushToToken.mockRejectedValueOnce(new Error('Expo API outage'));
+  const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+  await expect(disputeScore(match.id, match.team_b_id)).resolves.toBeUndefined();
+
+  const { rows } = await query(`SELECT status FROM matches WHERE id = $1`, [match.id]);
+  expect(rows[0].status).toBe('disputed');
   expect(consoleError).toHaveBeenCalled();
   consoleError.mockRestore();
 });

@@ -9,7 +9,18 @@ export default function JoinEventScreen({ navigation }) {
   const [name, setName] = useState('');
 
   async function join() {
-    const expoPushToken = await registerForPush();
+    // Push registration is best-effort only — app.json isn't fully
+    // configured for push on every environment (no real EAS projectId yet,
+    // see mobile/README.md), so registerForPush() can throw there (or on
+    // any other device/permissions issue). A throw here must never block
+    // joining the event, same as a denied permission (which already
+    // resolves to null rather than throwing).
+    let expoPushToken = null;
+    try {
+      expoPushToken = await registerForPush();
+    } catch (err) {
+      console.error('registerForPush failed; joining without push:', err);
+    }
     const res = await apiRequest(`/events/${eventId}/join`, { method: 'POST', body: { joinCode, name, expoPushToken } });
     navigation.navigate('PlayerMatch', { eventId, deviceSessionToken: res.deviceSessionToken, playerId: res.playerId });
   }

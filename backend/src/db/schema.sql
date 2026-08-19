@@ -1,10 +1,10 @@
-CREATE TABLE admins (
+CREATE TABLE IF NOT EXISTS admins (
   id SERIAL PRIMARY KEY,
   email TEXT UNIQUE NOT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE magic_link_tokens (
+CREATE TABLE IF NOT EXISTS magic_link_tokens (
   id SERIAL PRIMARY KEY,
   email TEXT NOT NULL,
   token_hash TEXT NOT NULL,
@@ -12,7 +12,7 @@ CREATE TABLE magic_link_tokens (
   used_at TIMESTAMPTZ
 );
 
-CREATE TABLE events (
+CREATE TABLE IF NOT EXISTS events (
   id SERIAL PRIMARY KEY,
   admin_id INTEGER NOT NULL REFERENCES admins(id),
   name TEXT NOT NULL,
@@ -24,13 +24,13 @@ CREATE TABLE events (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE teams (
+CREATE TABLE IF NOT EXISTS teams (
   id SERIAL PRIMARY KEY,
   event_id INTEGER NOT NULL REFERENCES events(id),
   name TEXT NOT NULL
 );
 
-CREATE TABLE players (
+CREATE TABLE IF NOT EXISTS players (
   id SERIAL PRIMARY KEY,
   event_id INTEGER NOT NULL REFERENCES events(id),
   team_id INTEGER REFERENCES teams(id),
@@ -40,7 +40,7 @@ CREATE TABLE players (
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
-CREATE TABLE matches (
+CREATE TABLE IF NOT EXISTS matches (
   id SERIAL PRIMARY KEY,
   event_id INTEGER NOT NULL REFERENCES events(id),
   round_number INTEGER NOT NULL,
@@ -58,9 +58,10 @@ CREATE TABLE matches (
 
 -- Added in Task 15 for admin push-notification registration. Kept as a
 -- trailing ALTER (rather than folded into the CREATE TABLE admins above)
--- because this file is also applied wholesale, with no IF NOT EXISTS guards,
--- against already-migrated databases; adding it to CREATE TABLE would be a
--- no-op there anyway since the table already exists, but keeping the new
--- column as an explicit ALTER documents that it was a later addition. A
--- brand-new database gets both statements in one run, in order.
-ALTER TABLE admins ADD COLUMN expo_push_token TEXT;
+-- purely to document that it was a later addition — every statement in this
+-- file (including this one, via IF NOT EXISTS) is now idempotent, so
+-- migrate.js can safely be re-run against an already-migrated database:
+-- each CREATE TABLE IF NOT EXISTS and this ADD COLUMN IF NOT EXISTS is a
+-- no-op there, while a brand-new database gets every statement in one run,
+-- in order.
+ALTER TABLE admins ADD COLUMN IF NOT EXISTS expo_push_token TEXT;
