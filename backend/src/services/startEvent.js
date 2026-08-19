@@ -49,10 +49,16 @@ async function startEvent(eventId) {
   await query(`UPDATE events SET status = 'active' WHERE id = $1`, [eventId]);
 
   // Round-1 matches with both team slots already filled (i.e. not a bye) are
-  // ready to play immediately, so notify their players now.
+  // ready to play immediately, so notify their players now. The event/match
+  // rows above already committed successfully, so a push failure here must
+  // not make startEvent look like it failed to its caller.
   for (const m of generated) {
     if (m.roundNumber === 1 && !m.bye) {
-      await notifyIfMatchReady(localToDbId.get(m.localId));
+      try {
+        await notifyIfMatchReady(localToDbId.get(m.localId));
+      } catch (err) {
+        console.error(`notifyIfMatchReady failed for match ${localToDbId.get(m.localId)}:`, err);
+      }
     }
   }
 }

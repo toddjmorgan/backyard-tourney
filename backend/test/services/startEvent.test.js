@@ -1,7 +1,19 @@
+jest.mock('../../src/services/push', () => ({
+  sendPushToPlayers: jest.fn().mockResolvedValue(undefined),
+  playerIdsForTeam: jest.fn().mockResolvedValue([]),
+  notifyIfMatchReady: jest.fn().mockResolvedValue(undefined),
+}));
+
 const { pool, query } = require('../../src/db/pool');
 const { startEvent } = require('../../src/services/startEvent');
+const { notifyIfMatchReady } = require('../../src/services/push');
 
 afterAll(() => pool.end());
+
+beforeEach(() => {
+  notifyIfMatchReady.mockClear();
+  notifyIfMatchReady.mockResolvedValue(undefined);
+});
 
 async function makeEventWithTeams(format, teamCount) {
   const { rows: adminRows } = await query(
@@ -109,4 +121,43 @@ test('starting an already-started event fails cleanly and does not insert a dupl
   expect(matchesAfterSecondStart.map((m) => m.id).sort()).toEqual(
     matchesAfterFirstStart.map((m) => m.id).sort()
   );
+});
+
+test('notifies every round-1 non-bye match, and skips the bye and later-round matches', async () => {
+  const { eventId } = await makeEventWithTeams('single_elim', 3);
+  await startEvent(eventId);
+
+  const { rows: matches } = await query(`SELECT * FROM matches WHERE event_id = $1`, [eventId]);
+  const round1NonBye = matches.find((m) => m.round_number === 1 && !m.bye);
+  const round1Bye = matches.find((m) => m.round_number === 1 && m.bye);
+  const final = matches.find((m) => m.round_number === 2);
+
+  expect(notifyIfMatchReady).toHaveBeenCalledTimes(1);
+  expect(notifyIfMatchReady).toHaveBeenCalledWith(round1NonBye.id);
+  expect(notifyIfMatchReady).not.toHaveBeenCalledWith(round1Bye.id);
+  expect(notifyIfMatchReady).not.toHaveBeenCalledWith(final.id);
+});
+
+test('notifies every round-1 match in a round-robin event with no byes', async () => {
+  const { eventId } = await makeEventWithTeams('round_robin', 4);
+  await startEvent(eventId);
+
+  const { rows: matches } = await query(`SELECT id FROM matches WHERE event_id = $1`, [eventId]);
+  expect(notifyIfMatchReady).toHaveBeenCalledTimes(matches.length);
+  for (const m of matches) {
+    expect(notifyIfMatchReady).toHaveBeenCalledWith(m.id);
+  }
+});
+
+test('a rejected notifyIfMatchReady does not make startEvent reject', async () => {
+  const { eventId } = await makeEventWithTeams('round_robin', 4);
+  notifyIfMatchReady.mockRejectedValueOnce(new Error('Expo API outage'));
+  const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+
+  await expect(startEvent(eventId)).resolves.toBeUndefined();
+
+  const { rows: eventRows } = await query(`SELECT status FROM events WHERE id = $1`, [eventId]);
+  expect(eventRows[0].status).toBe('active');
+  expect(consoleError).toHaveBeenCalled();
+  consoleError.mockRestore();
 });

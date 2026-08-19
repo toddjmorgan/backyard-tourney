@@ -20,7 +20,15 @@ async function advanceWinner(matchId) {
     await query(`UPDATE matches SET team_b_id = $1 WHERE id = $2`, [winnerTeamId, nextMatchId]);
   }
 
-  await notifyIfMatchReady(nextMatchId);
+  try {
+    await notifyIfMatchReady(nextMatchId);
+  } catch (err) {
+    // The slot-filling UPDATE above already succeeded; a push failure here
+    // must not make advanceWinner (and therefore confirmScore/overrideScore)
+    // look like it failed, or a caller could retry an already-successful
+    // confirm/override and double-advance the winner into the next match.
+    console.error(`notifyIfMatchReady failed for match ${nextMatchId}:`, err);
+  }
 }
 
 async function reportScore(matchId, reportingTeamId, teamAScore, teamBScore) {
@@ -37,7 +45,13 @@ async function reportScore(matchId, reportingTeamId, teamAScore, teamBScore) {
     [teamAScore, teamBScore, reportingTeamId, matchId]
   );
 
-  await sendPushToPlayers(await playerIdsForTeam(otherTeamId), 'Score submitted', 'Confirm the reported score');
+  try {
+    await sendPushToPlayers(await playerIdsForTeam(otherTeamId), 'Score submitted', 'Confirm the reported score');
+  } catch (err) {
+    // The score UPDATE above already succeeded; a push failure here must not
+    // make reportScore look like it failed to its caller.
+    console.error(`sendPushToPlayers failed for match ${matchId}:`, err);
+  }
 }
 
 async function confirmScore(matchId, confirmingTeamId) {
