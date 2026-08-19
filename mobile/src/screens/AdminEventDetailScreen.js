@@ -7,6 +7,7 @@ export default function AdminEventDetailScreen({ navigation, route }) {
   const { eventId, adminToken } = route.params;
   const [event, setEvent] = useState(null);
   const [players, setPlayers] = useState([]);
+  const [teams, setTeams] = useState([]);
   const [teamName, setTeamName] = useState('');
 
   const load = useCallback(async () => {
@@ -16,6 +17,7 @@ export default function AdminEventDetailScreen({ navigation, route }) {
     // fetch must include the admin token or it will 401.
     setEvent(await apiRequest(`/events/${eventId}`, { token: adminToken }));
     setPlayers(await apiRequest(`/events/${eventId}/players`));
+    setTeams(await apiRequest(`/events/${eventId}/teams`));
   }, [eventId, adminToken]);
 
   useFocusEffect(useCallback(() => { load(); }, [load]));
@@ -46,7 +48,18 @@ export default function AdminEventDetailScreen({ navigation, route }) {
       <FlatList
         data={players}
         keyExtractor={(p) => String(p.id)}
-        renderItem={({ item }) => <Text>{item.name} {item.team_id ? `(team ${item.team_id})` : '(unassigned)'}</Text>}
+        renderItem={({ item }) => (
+          <View style={{ gap: 4 }}>
+            <Text>{item.name} {item.team_id ? `(team ${item.team_id})` : '(unassigned)'}</Text>
+            <View style={{ flexDirection: 'row', gap: 8 }}>
+              {teams.map((t) => (
+                <Pressable key={t.id} onPress={() => assign(item.id, t.id)}>
+                  <Text>{t.name}</Text>
+                </Pressable>
+              ))}
+            </View>
+          </View>
+        )}
       />
       <Pressable onPress={start}><Text>Start Event</Text></Pressable>
     </View>

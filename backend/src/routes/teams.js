@@ -4,6 +4,11 @@ const { requireAdmin } = require('../auth/middleware');
 
 const router = express.Router({ mergeParams: true });
 
+router.get('/', async (req, res) => {
+  const { rows } = await query(`SELECT id, name FROM teams WHERE event_id = $1`, [req.params.id]);
+  res.json(rows);
+});
+
 router.post('/', requireAdmin, async (req, res) => {
   const { name } = req.body;
   if (!name) return res.status(400).json({ error: 'name is required' });

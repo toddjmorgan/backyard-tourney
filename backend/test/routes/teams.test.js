@@ -38,6 +38,33 @@ test('admin creates teams and assigns joined players to them', async () => {
   expect(rows[0].team_id).toBe(teamRes.body.id);
 });
 
+test('GET /:id/teams is public (no auth required) and lists created teams', async () => {
+  const { rows: adminRows } = await query(
+    `INSERT INTO admins (email) VALUES ($1) RETURNING id`,
+    [`admin-${Date.now()}@example.com`]
+  );
+  const adminToken = signAdminToken(adminRows[0].id);
+
+  const eventRes = await request(app)
+    .post('/api/v1/events')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ name: 'Test', sportLabel: 'Cornhole', format: 'round_robin', winConditionLabel: '' });
+  const eventId = eventRes.body.id;
+
+  const teamRes = await request(app)
+    .post(`/api/v1/events/${eventId}/teams`)
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({ name: 'The Bean Bandits' })
+    .expect(200);
+
+  // No Authorization header at all — this endpoint must stay public.
+  const listRes = await request(app)
+    .get(`/api/v1/events/${eventId}/teams`)
+    .expect(200);
+
+  expect(listRes.body).toEqual([{ id: teamRes.body.id, name: 'The Bean Bandits' }]);
+});
+
 test('admin who does not own event cannot create team (404)', async () => {
   const { rows: admin1Rows } = await query(
     `INSERT INTO admins (email) VALUES ($1) RETURNING id`,
