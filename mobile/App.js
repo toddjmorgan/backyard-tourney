@@ -4,6 +4,8 @@ import EntryScreen from './src/screens/EntryScreen';
 import AdminLoginScreen from './src/screens/AdminLoginScreen';
 import CreateEventScreen from './src/screens/CreateEventScreen';
 import AdminEventDetailScreen from './src/screens/AdminEventDetailScreen';
+import AdminBracketScreen from './src/screens/AdminBracketScreen';
+import AdminMatchOverrideScreen from './src/screens/AdminMatchOverrideScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -15,6 +17,8 @@ export default function App() {
         <Stack.Screen name="AdminLogin" component={AdminLoginScreen} />
         <Stack.Screen name="CreateEvent" component={CreateEventScreen} />
         <Stack.Screen name="AdminEventDetail" component={AdminEventDetailScreen} />
+        <Stack.Screen name="AdminBracket" component={AdminBracketScreen} />
+        <Stack.Screen name="AdminMatchOverride" component={AdminMatchOverrideScreen} />
       </Stack.Navigator>
     </NavigationContainer>
   );
