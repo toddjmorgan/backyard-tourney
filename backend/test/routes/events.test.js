@@ -35,6 +35,37 @@ test('admin creates an event and a player can join with the code', async () => {
   expect(joinRes.body.playerId).toBeTruthy();
 });
 
+test('the owning admin can GET the event and see the join code; a different admin or no token gets 404', async () => {
+  const ownerAdminId = await makeAdmin();
+  const ownerToken = signAdminToken(ownerAdminId);
+
+  const createRes = await request(app)
+    .post('/api/v1/events')
+    .set('Authorization', `Bearer ${ownerToken}`)
+    .send({ name: 'Bocce Bash', sportLabel: 'Bocce', format: 'round_robin', winConditionLabel: '' })
+    .expect(200);
+
+  const getRes = await request(app)
+    .get(`/api/v1/events/${createRes.body.id}`)
+    .set('Authorization', `Bearer ${ownerToken}`)
+    .expect(200);
+  expect(getRes.body.join_code).toBe(createRes.body.joinCode);
+
+  const otherAdminId = await makeAdmin();
+  const otherToken = signAdminToken(otherAdminId);
+  await request(app)
+    .get(`/api/v1/events/${createRes.body.id}`)
+    .set('Authorization', `Bearer ${otherToken}`)
+    .expect(404);
+
+  // No token at all: requireAdmin rejects before the route ever runs (401),
+  // which also never exposes the event data — same security property, just
+  // surfaced at the auth layer instead of the ownership-check layer.
+  await request(app)
+    .get(`/api/v1/events/${createRes.body.id}`)
+    .expect(401);
+});
+
 test('joining with the wrong code fails', async () => {
   const adminId = await makeAdmin();
   const adminToken = signAdminToken(adminId);

@@ -23,9 +23,11 @@ router.post('/', requireAdmin, async (req, res) => {
   res.json({ id: rows[0].id, joinCode: rows[0].join_code });
 });
 
-router.get('/:id', async (req, res) => {
+router.get('/:id', requireAdmin, async (req, res) => {
   const { rows } = await query(`SELECT * FROM events WHERE id = $1`, [req.params.id]);
-  if (rows.length === 0) return res.status(404).json({ error: 'Event not found' });
+  if (rows.length === 0 || rows[0].admin_id !== req.adminId) {
+    return res.status(404).json({ error: 'Event not found' });
+  }
   res.json(rows[0]);
 });
 
