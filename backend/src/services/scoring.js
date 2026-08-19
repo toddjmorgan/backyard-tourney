@@ -1,4 +1,5 @@
 const { query } = require('../db/pool');
+const { sendPushToPlayers, playerIdsForTeam, notifyIfMatchReady } = require('./push');
 
 async function advanceWinner(matchId) {
   const { rows } = await query(
@@ -18,14 +19,25 @@ async function advanceWinner(matchId) {
   } else {
     await query(`UPDATE matches SET team_b_id = $1 WHERE id = $2`, [winnerTeamId, nextMatchId]);
   }
+
+  await notifyIfMatchReady(nextMatchId);
 }
 
 async function reportScore(matchId, reportingTeamId, teamAScore, teamBScore) {
+  const { rows } = await query(
+    `SELECT event_id, team_a_id, team_b_id FROM matches WHERE id = $1`,
+    [matchId]
+  );
+  const { team_a_id: teamAId, team_b_id: teamBId } = rows[0];
+  const otherTeamId = teamAId === reportingTeamId ? teamBId : teamAId;
+
   await query(
     `UPDATE matches SET team_a_score = $1, team_b_score = $2, status = 'awaiting_confirmation', reported_by_team_id = $3
      WHERE id = $4`,
     [teamAScore, teamBScore, reportingTeamId, matchId]
   );
+
+  await sendPushToPlayers(await playerIdsForTeam(otherTeamId), 'Score submitted', 'Confirm the reported score');
 }
 
 async function confirmScore(matchId, confirmingTeamId) {

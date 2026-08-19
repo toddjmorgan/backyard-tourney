@@ -1,6 +1,7 @@
 const { query } = require('../db/pool');
 const { generateRoundRobinMatches } = require('../bracket/roundRobin');
 const { generateSingleElimMatches } = require('../bracket/singleElim');
+const { notifyIfMatchReady } = require('./push');
 
 async function startEvent(eventId) {
   const { rows: eventRows } = await query(`SELECT format, status FROM events WHERE id = $1`, [eventId]);
@@ -46,6 +47,14 @@ async function startEvent(eventId) {
   }
 
   await query(`UPDATE events SET status = 'active' WHERE id = $1`, [eventId]);
+
+  // Round-1 matches with both team slots already filled (i.e. not a bye) are
+  // ready to play immediately, so notify their players now.
+  for (const m of generated) {
+    if (m.roundNumber === 1 && !m.bye) {
+      await notifyIfMatchReady(localToDbId.get(m.localId));
+    }
+  }
 }
 
 module.exports = { startEvent };
