@@ -245,6 +245,29 @@ test('shows the reported score and a Dispute button alongside Confirm Score', as
   );
 });
 
+test('IMPORTANT: a half-filled next-round match (bye winner waiting on the other semifinal) is not shown as actionable', async () => {
+  apiRequest.mockImplementation((path) => {
+    if (path === '/events/5/bracket') {
+      return Promise.resolve({
+        // team_b_id is null: this player's team (1) advanced into the final
+        // via a bye, but the other semifinal hasn't produced a winner yet.
+        matches: [{ id: 9, status: 'pending', team_a_id: 1, team_b_id: null }],
+        standings: null,
+      });
+    }
+    if (path === '/events/5/players') {
+      return Promise.resolve([{ id: 1, name: 'Todd', team_id: 1 }]);
+    }
+    return Promise.resolve({});
+  });
+
+  await renderScreen({ eventId: 5, deviceSessionToken: 'tok', playerId: 1 });
+
+  await waitFor(() => expect(screen.getByText(/No match ready yet/)).toBeTruthy());
+  expect(screen.queryByText('Report Score')).toBeNull();
+  expect(screen.queryByText(/Match vs team/)).toBeNull();
+});
+
 test('a team playing multiple simultaneous round-robin matches sees and can act on all of them independently', async () => {
   apiRequest.mockImplementation((path) => {
     if (path === '/events/5/bracket') {

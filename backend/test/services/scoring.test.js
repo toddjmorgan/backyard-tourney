@@ -101,6 +101,26 @@ test('IMPORTANT: reportScore/confirmScore/disputeScore reject a team id that is 
   expect(rows[0].status).toBe('awaiting_confirmation');
 });
 
+test('IMPORTANT: reportScore/confirmScore/disputeScore reject a match with a null opponent slot (bye winner waiting on the other semifinal)', async () => {
+  const { matches } = await makeSingleElimEvent(3);
+  // With 3 teams, one team gets a bye straight into the final; the final
+  // match is inserted with team_a_id set (the bye winner, advanced by
+  // startEvent's Pass 3) and team_b_id still null, since the other
+  // semifinal hasn't been played/confirmed yet.
+  const finalMatch = matches.find((m) => m.round_number === 2);
+  expect(finalMatch.team_a_id).not.toBeNull();
+  expect(finalMatch.team_b_id).toBeNull();
+
+  await expect(
+    reportScore(finalMatch.id, finalMatch.team_a_id, 21, 10)
+  ).rejects.toThrow();
+  await expect(confirmScore(finalMatch.id, finalMatch.team_a_id)).rejects.toThrow();
+  await expect(disputeScore(finalMatch.id, finalMatch.team_a_id)).rejects.toThrow();
+
+  const { rows } = await query(`SELECT status FROM matches WHERE id = $1`, [finalMatch.id]);
+  expect(rows[0].status).toBe('pending');
+});
+
 test('a team cannot confirm its own reported score', async () => {
   const { matches } = await makeSingleElimEvent(4);
   const match = matches.find((m) => m.round_number === 1);

@@ -130,6 +130,14 @@ export default function PlayerMatchScreen({ route }) {
   const myMatches = matches.filter(
     (m) =>
       teamId != null &&
+      // Both slots must be filled — a bye winner advanced into a next-round
+      // match immediately has team_a_id/team_b_id set on their own side, but
+      // the other slot stays null until the feeding match on that side is
+      // actually played and confirmed. Treating a half-filled match as
+      // actionable would let the bye team "report" a score against a
+      // nonexistent opponent before that opponent ever arrives.
+      m.team_a_id != null &&
+      m.team_b_id != null &&
       (m.team_a_id === teamId || m.team_b_id === teamId) &&
       ['pending', 'awaiting_confirmation'].includes(m.status)
   );

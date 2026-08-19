@@ -55,6 +55,19 @@ function assertTeamInMatch(teamAId, teamBId, actingTeamId) {
   }
 }
 
+// A next-round match gets its team_a_id filled in as soon as a bye winner
+// (or an earlier-finishing side) advances into it, but its other slot stays
+// null until the feeding match on that side is actually played and
+// confirmed. Without this guard, `assertTeamInMatch` alone lets the already-
+// present team act on the match (report/confirm/dispute) against a nonexistent
+// opponent — reportScore in particular is the entry point that matters, since
+// a match starts as 'pending' before any status exists to confirm/dispute.
+function assertBothSlotsFilled(teamAId, teamBId) {
+  if (teamAId == null || teamBId == null) {
+    throw new Error('Match is not ready — waiting for both teams to be determined');
+  }
+}
+
 async function reportScore(matchId, reportingTeamId, teamAScore, teamBScore) {
   const { rows } = await query(
     `SELECT event_id, team_a_id, team_b_id FROM matches WHERE id = $1`,
@@ -62,6 +75,7 @@ async function reportScore(matchId, reportingTeamId, teamAScore, teamBScore) {
   );
   const { event_id: eventId, team_a_id: teamAId, team_b_id: teamBId } = rows[0];
   assertTeamInMatch(teamAId, teamBId, reportingTeamId);
+  assertBothSlotsFilled(teamAId, teamBId);
   const otherTeamId = teamAId === reportingTeamId ? teamBId : teamAId;
 
   await query(
@@ -92,6 +106,7 @@ async function confirmScore(matchId, confirmingTeamId) {
   );
   const match = rows[0];
   assertTeamInMatch(match.team_a_id, match.team_b_id, confirmingTeamId);
+  assertBothSlotsFilled(match.team_a_id, match.team_b_id);
   if (match.reported_by_team_id === confirmingTeamId) {
     throw new Error('The reporting team cannot confirm its own score');
   }
@@ -109,6 +124,7 @@ async function disputeScore(matchId, disputingTeamId) {
     [matchId]
   );
   assertTeamInMatch(matchRows[0].team_a_id, matchRows[0].team_b_id, disputingTeamId);
+  assertBothSlotsFilled(matchRows[0].team_a_id, matchRows[0].team_b_id);
 
   await query(`UPDATE matches SET status = 'disputed' WHERE id = $1`, [matchId]);
 
